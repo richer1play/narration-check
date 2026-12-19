@@ -1,10 +1,10 @@
 """PACKAGE.md and docs/package/: what the release zips contain, notices and license files word for word.
 
-    python ci/make_package_doc.py VERSION narration-check-VERSION-win-x64.zip narration-check-VERSION-mac-arm64.zip
+    python ci/make_package_doc.py VERSION narration-check-VERSION-win-x64.zip [narration-check-VERSION-mac-arm64.zip]
 
-Copies every license, notice and guide file of the two zips to docs/package/{windows,mac}/ (same paths as in
-the zip) and writes PACKAGE.md: the folder layout, the full text of 라이선스 안내.txt and of the Mac launcher,
-and links to every other file. Nothing is summarized.
+Copies every license, notice and guide file of the zips to docs/package/{windows,mac}/ (same paths as in
+the zip) and writes PACKAGE.md: the folder layout, the full text of 라이선스 안내.txt (and of the Mac launcher),
+and links to every other file. Nothing is summarized. Only the Windows version is published now.
 """
 import hashlib
 import os
@@ -16,6 +16,8 @@ from urllib.parse import quote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "package")
+LABELS = {"windows": "Windows", "mac": "Mac"}
+KIND = {"windows": "win-x64", "mac": "mac-arm64"}
 LEGAL = re.compile(r"(^|/)(LICEN[CS]E[^/]*|COPYING[^/]*|NOTICE[^/]*|ThirdPartyNotices[^/]*|AUTHORS[^/]*|COPYRIGHT[^/]*)$", re.I)
 
 
@@ -31,7 +33,9 @@ def text(data: bytes) -> str:
 
 
 def main():
-    version, zips = sys.argv[1], {"windows": sys.argv[2], "mac": sys.argv[3]}
+    version = sys.argv[1]
+    zips = {("mac" if path.endswith("-mac-arm64.zip") else "windows"): path for path in sys.argv[2:]}
+    oses = [o for o in LABELS if o in zips]
     shutil.rmtree(OUT, ignore_errors=True)
     files, layout, sha, full = {}, {}, {}, {}
     for osname, path in zips.items():
@@ -65,31 +69,30 @@ def main():
     md = [f"# zip 안에 들어 있는 것 — {version}", "",
           "배포 zip에 든 고지·라이선스·사용법 파일을 **원문 그대로** 옮겼습니다(요약 없음). "
           "프로그램 코드(`app/`)와 Python 실행부(`python/`)의 코드 파일은 싣지 않았고, 그 안의 라이선스 파일은 모두 실었습니다.", "",
-          f"- Windows: `narration-check-{version}-win-x64.zip` · SHA-256 `{sha['windows']}`",
-          f"- Mac: `narration-check-{version}-mac-arm64.zip` · SHA-256 `{sha['mac']}`", "",
+          *[f"- {LABELS[o]}: `narration-check-{version}-{KIND[o]}.zip` · SHA-256 `{sha[o]}`" for o in oses], "",
           "## 1. 폴더 구성", ""]
-    for osname, label in (("windows", "Windows"), ("mac", "Mac")):
+    for osname in oses:
         top, counts = layout[osname]
-        md += [f"**{label}** (`{top}/`)", "", "| 항목 | 파일 수 | 크기 |", "|---|---|---|"]
+        md += [f"**{LABELS[osname]}** (`{top}/`)", "", "| 항목 | 파일 수 | 크기 |", "|---|---|---|"]
         for k in sorted(counts):
             n, size = counts[k]
             md.append(f"| `{k}` | {n} | {size / 1e6:.1f} MB |" if size >= 1e5 else f"| `{k}` | {n} | {size / 1024:.1f} KB |")
         md.append("")
     md += ["처음 실행하면 폴더 안에 `models/`(음성 인식 모델)와 `data/`(검사 결과·기록)가 새로 생깁니다. zip에는 들어 있지 않습니다.", ""]
     n = 2
-    for osname, label in (("windows", "Windows"), ("mac", "Mac")):
-        md += [f"## {n}. 라이선스 안내.txt — {label} (원문 전체)", "", "```text", full[(osname, "라이선스 안내.txt")].rstrip(), "```", ""]
+    for osname in oses:
+        md += [f"## {n}. 라이선스 안내.txt — {LABELS[osname]} (원문 전체)", "", "```text",
+               full[(osname, "라이선스 안내.txt")].rstrip(), "```", ""]
         n += 1
-    md += [f"## {n}. 사용법.pdf (원문)", "",
-           f"- Windows: {link('windows', '사용법.pdf')}",
-           f"- Mac: {link('mac', '사용법.pdf')}", ""]
+    md += [f"## {n}. 사용법.pdf (원문)", "", *[f"- {LABELS[o]}: {link(o, '사용법.pdf')}" for o in oses], ""]
     n += 1
-    md += [f"## {n}. Mac 시작 파일 `오독체크 시작.command` (원문 전체)", "",
-           "Windows의 `오독체크 시작.exe`는 실행 파일(이진)이라 원문을 싣지 않았습니다. 하는 일은 같습니다.", "",
-           "```bash", full[("mac", "오독체크 시작.command")].rstrip(), "```", ""]
-    n += 1
+    if "mac" in zips:
+        md += [f"## {n}. Mac 시작 파일 `오독체크 시작.command` (원문 전체)", "",
+               "Windows의 `오독체크 시작.exe`는 실행 파일(이진)이라 원문을 싣지 않았습니다. 하는 일은 같습니다.", "",
+               "```bash", full[("mac", "오독체크 시작.command")].rstrip(), "```", ""]
+        n += 1
     md += [f"## {n}. 라이선스·고지 파일 전체 (클릭하면 원문 전체가 열립니다)", "",
-           "| zip 안의 위치 | Windows | Mac |", "|---|---|---|"]
+           "| zip 안의 위치 | " + " | ".join(LABELS[o] for o in oses) + " |", "|---" * (len(oses) + 1) + "|"]
     skip = {"라이선스 안내.txt", "사용법.pdf", "오독체크 시작.command"}
 
     def key(rel):  # licenses/ first, then the Python runtime, then packages by name
@@ -106,8 +109,8 @@ def main():
             row[osname] = rel
     for common in sorted(rows, key=key):
         row = rows[common]
-        cells = [link(o, row[o]) if o in row else "—" for o in ("windows", "mac")]
-        md.append(f"| `{common}` | {cells[0]} | {cells[1]} |")
+        cells = [link(o, row[o]) if o in row else "—" for o in oses]
+        md.append(f"| `{common}` | " + " | ".join(cells) + " |")
     md.append("")
     with open(os.path.join(ROOT, "PACKAGE.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(md))

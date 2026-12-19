@@ -1,8 +1,8 @@
 name: 배포 파일 시험
 
-# 릴리스에 올린 zip을 실제 Windows와 Mac에서 사용자처럼 풀고, 시작 파일로 실행하고,
-# 실제로 검사하고, 검수 화면을 확인합니다.
-# - 릴리스를 'pre-release'(시험판)로 공개하면 자동으로 시험하고, 모두 통과하면 정식 최신 버전으로 바꿉니다.
+# 릴리스에 올린 zip을 실제 Windows에서 사용자처럼 풀고, 시작 파일로 실행하고,
+# 실제로 검사하고, 검수 화면을 확인합니다. (Mac 버전은 공개하지 않습니다.)
+# - 릴리스를 'pre-release'(시험판)로 공개하면 자동으로 시험하고, 통과하면 정식 최신 버전으로 바꿉니다.
 #   (시험판인 동안 releases/latest 링크는 이전 버전을 가리킵니다.)
 # - 통과해서 정식으로 바꾼 뒤에는 그 zip으로 PACKAGE.md와 docs/package(zip 안 고지 원문)를 새로 만들어 main에 올립니다.
 # - 정식으로 바로 공개한 릴리스도 자동으로 시험합니다(결과만 확인).
@@ -110,83 +110,9 @@ jobs:
           path: out
           if-no-files-found: ignore
 
-  mac:
-    name: Mac Apple Silicon · 빠르게
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
-    runs-on: macos-latest
-    timeout-minutes: 80
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: 릴리스 파일 받기
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python ci/fetch_release.py "$TAG" mac-arm64.zip dl
-
-      - name: 인터넷에서 받은 파일처럼 표시하고 압축 풀기 (Finder와 같은 방식)
-        run: |
-          zip=$(ls dl/*.zip)
-          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$zip"
-          ditto -x -k "$zip" "$HOME"
-          ls -la ~/오독체크
-          echo "압축 푼 Python의 격리 표시: $(xattr -p com.apple.quarantine ~/오독체크/python/bin/python3.12 2>/dev/null || echo 없음)"
-
-      - name: (참고) 표시가 붙은 채로 실행하면
-        continue-on-error: true
-        run: |
-          spctl --assess --type execute -vv ~/오독체크/python/bin/python3.12 2>&1 || true
-          perl -e 'alarm 60; exec @ARGV' ~/오독체크/python/bin/python3.12 -c "print('Python 실행됨')" 2>&1 || echo "실행 안 됨 (코드 $?)"
-
-      - name: 사용법의 터미널 한 줄 (open 대신 바로 실행)
-        run: |
-          cd ~/오독체크 && xattr -dr com.apple.quarantine .
-          left=$(xattr -lr ~/오독체크 | grep -c com.apple.quarantine || true)
-          echo "남은 격리 표시: $left"
-          test "$left" = "0"
-          cd ~/오독체크 && (nohup bash "오독체크 시작.command" > "$RUNNER_TEMP/launcher.log" 2>&1 &)
-          sleep 10
-          cat "$RUNNER_TEMP/launcher.log"
-
-      - name: 실제 검사 (빠르게)
-        run: ~/오독체크/python/bin/python3.12 ci/smoke.py --model turbo --version "${TAG#v}" --out out
-
-      - name: 브라우저 준비
-        run: npm install --no-save --no-package-lock --ignore-scripts "playwright@$PLAYWRIGHT" && npx playwright install chromium
-
-      - name: 검수 화면 시험
-        run: node ci/ui_smoke.mjs "$(cat out/base.txt)" "$(cat out/job_id.txt)" out
-
-      - name: 프로그램 끝내기
-        if: always()
-        run: |
-          base=$(cat out/base.txt 2>/dev/null || echo http://127.0.0.1:8000)
-          curl -s -X POST -H "x-ncheck: 1" "$base/api/quit?force=true" || true
-          for i in $(seq 1 30); do grep -q "프로그램이 끝났습니다" "$RUNNER_TEMP/launcher.log" 2>/dev/null && break; sleep 1; done
-          mkdir -p out/logs
-          cp "$RUNNER_TEMP/launcher.log" ~/오독체크/data/server.log out/logs/ 2>/dev/null || true
-          for f in ~/오독체크/data/jobs/*/log.txt; do [ -f "$f" ] && cp "$f" "out/logs/job-$(basename "$(dirname "$f")").txt"; done
-          cat "$RUNNER_TEMP/launcher.log"
-          grep -q "프로그램이 끝났습니다" "$RUNNER_TEMP/launcher.log"
-
-      - name: 기록 올리기
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mac
-          path: out
-          if-no-files-found: ignore
-
   publish:
     name: 정식 최신 버전으로 지정
-    needs: [windows, mac]
+    needs: [windows]
     if: (github.event_name == 'release' && github.event.release.prerelease) || (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-latest
     permissions:
@@ -210,8 +136,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python3 ci/fetch_release.py "$TAG" win-x64.zip dl
-          python3 ci/fetch_release.py "$TAG" mac-arm64.zip dl
-          python3 ci/make_package_doc.py "${TAG#v}" dl/*-win-x64.zip dl/*-mac-arm64.zip
+          python3 ci/make_package_doc.py "${TAG#v}" dl/*-win-x64.zip
           git add -A PACKAGE.md docs/package
           if git diff --cached --quiet; then echo "PACKAGE.md: 바뀐 것 없음"; exit 0; fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
